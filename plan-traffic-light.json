@@ -1,0 +1,164 @@
+{
+  "title": "How a Lantern Becomes a Traffic Light?",
+  "dialect": "en-US",
+  "length": "short",
+  "voice": "designed",
+  "music": false,
+  "hook": [
+    [
+      { "t": "How does a lantern" }
+    ],
+    [
+      { "t": "become a traffic light?" }
+    ]
+  ],
+  "places": [
+    { "id": "road", "place": "street" },
+    { "id": "night", "place": "street", "tone": "night" }
+  ],
+  "parts": {
+    "pole": {
+      "kind": "pipe",
+      "x": 0,
+      "y": 0,
+      "path": [[0, 0], [0, -460]],
+      "r": 16,
+      "mat": "dark",
+      "collars": false,
+      "z": 2
+    },
+    "lantern": {
+      "kind": "light",
+      "x": 0,
+      "y": -460,
+      "w": 92,
+      "color": "yellow",
+      "z": 5,
+      "state": { "on": 1 }
+    },
+    "panel": {
+      "kind": "panel",
+      "x": 0,
+      "y": -300,
+      "w": 150,
+      "h": 110,
+      "mat": "dark",
+      "z": 5
+    },
+    "sw": {
+      "kind": "switch",
+      "x": 78,
+      "y": -330,
+      "w": 46,
+      "z": 6,
+      "state": { "on": 0 }
+    },
+    "battery": {
+      "kind": "battery",
+      "x": 66,
+      "y": -150,
+      "w": 100,
+      "h": 80,
+      "z": 6
+    },
+    "housing": {
+      "kind": "shell",
+      "x": 0,
+      "y": -460,
+      "rect": [-110, -260, 110, 0],
+      "mat": "dark",
+      "accent": "dark",
+      "badge": false,
+      "z": 3
+    },
+    "red": {
+      "kind": "light",
+      "x": 0,
+      "y": -592,
+      "w": 62,
+      "color": "red",
+      "z": 4,
+      "state": { "on": 0 }
+    },
+    "amber": {
+      "kind": "light",
+      "x": 0,
+      "y": -532,
+      "w": 62,
+      "color": "yellow",
+      "z": 4,
+      "state": { "on": 0 }
+    },
+    "green": {
+      "kind": "light",
+      "x": 0,
+      "y": -472,
+      "w": 62,
+      "color": "green",
+      "z": 4,
+      "state": { "on": 0 }
+    }
+  },
+  "stages": [
+    {
+      "name": "The Lantern",
+      "place": "road",
+      "say": "This is an old lantern on a pole. It runs on oil and shines only one color. So all cars stop, then all cars go, and there's no system.",
+      "frame0": { "ids": ["pole", "lantern"], "pad": 1.1 },
+      "events": [
+        { "at": 0, "part": "lantern", "set": { "on": 1 }, "dur": 0, "sound": null, "noCam": true },
+        { "word": "stop", "sound": "knock" },
+        { "word": "shines", "part": "lantern", "set": { "on": 0.75 }, "dur": 1.2, "sound": null, "cam": { "ids": ["lantern", "pole"], "pad": 1.5 } }
+      ]
+    },
+    {
+      "name": "The Battery",
+      "place": "road",
+      "say": "We need power to run it without oil, so we mount a small battery under the pole.",
+      "events": [
+        { "word": "battery", "part": "battery", "in": "drop", "h": 520 },
+        { "word": "power", "part": "battery", "set": { "on": 1 }, "dur": 1, "sound": "click" }
+      ]
+    },
+    {
+      "name": "The Housing",
+      "place": "road",
+      "say": "Now we build a housing around the lantern to hold the new lights.",
+      "events": [
+        { "word": "housing", "part": "housing", "in": "slide", "from": "left" },
+        { "word": "hold", "part": "housing", "set": { "on": 1 }, "dur": 1, "sound": "clank" }
+      ]
+    },
+    {
+      "name": "Three Lights",
+      "place": "road",
+      "say": "Three lights go in: red on top, amber in the middle, green at the bottom. Each has its own job.",
+      "events": [
+        { "word": "red", "part": "red", "in": "drop", "h": 200 },
+        { "word": "amber", "part": "amber", "in": "drop", "h": 200 },
+        { "word": "green", "part": "green", "in": "drop", "h": 200 },
+        { "word": "job", "part": "red", "set": { "on": 1 }, "dur": 0.5, "sound": "pop" }
+      ]
+    },
+    {
+      "name": "The Switch",
+      "place": "road",
+      "say": "A switch connects them to the battery. Now the lights can talk to each other.",
+      "events": [
+        { "word": "switch", "part": "sw", "in": "flip" },
+        { "word": "talk", "part": "sw", "set": { "on": 1 }, "dur": 0.5, "sound": "click" }
+      ]
+    },
+    {
+      "name": "The Cycle",
+      "place": "night",
+      "say": "Red means stop. Amber means get ready. Green means go. The cycle repeats, keeping everyone safe.",
+      "events": [
+        { "at": 0, "part": "red", "set": { "on": 1 }, "dur": 1.5, "sound": "beep", "cam": { "ids": ["red", "amber", "green"], "pad": 1.3 } },
+        { "word": "ready", "part": "amber", "set": { "on": 1 }, "dur": 1, "sound": "beep" },
+        { "word": "go", "part": "green", "set": { "on": 1 }, "dur": 1.5, "sound": "beep" },
+        { "word": "repeats", "part": "red", "set": { "on": 1 }, "dur": 1.5, "sound": "beep" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,243 @@
+name: Film English (Kokoro TTS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      plan_file:
+        description: 'Path to plan JSON file in repo (e.g., plans/traffic-light.json)'
+        required: false
+        default: 'plans/traffic-light.json'
+      plan_content:
+        description: 'Or paste plan JSON directly (overrides plan_file)'
+        required: false
+      kokoro_voice:
+        description: 'Kokoro TTS voice (af_heart, af_bella, af_nicole, af_sarah, am_adam, am_michael, bf_emma, bf_isabella, bm_george, bm_lewis)'
+        required: false
+        default: 'af_heart'
+      generate_voice:
+        description: 'Generate voiceover with Kokoro TTS'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  BUILD: ".claude/skills/khaam-tahweel/scripts/build.mjs"
+  KOKORO_VOICE: "${{ inputs.kokoro_voice }}"
+  GENERATE_VOICE: "${{ inputs.generate_voice }}"
+
+jobs:
+  film:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install system dependencies (ffmpeg + Chromium libs + Python for Kokoro)
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            ffmpeg \
+            python3 python3-pip python3-venv \
+            libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+            libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+            libgbm1 libpango-1.0-0 libcairo2 libasound2t64 libxshmfence1 \
+            fonts-dejavu-core \
+            espeak-ng \
+            >/dev/null
+          ffmpeg -version | head -1
+          node -v
+          python3 --version
+
+      - name: Setup Python virtual environment for Kokoro
+        run: |
+          python3 -m venv ~/.kokoro-env
+          ~/.kokoro-env/bin/pip install --upgrade pip
+          ~/.kokoro-env/bin/pip install kokoro-onnx soundfile numpy
+
+      - name: Download Kokoro model and voices
+        run: |
+          mkdir -p ~/.kokoro-models
+          cd ~/.kokoro-models
+          # Download Kokoro v1.0 model (INT8 quantized for speed)
+          wget -q https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files/kokoro-v1.0.onnx
+          # Download voices
+          wget -q https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files/voices-v1.0.bin
+
+      - name: Install check (khaam-tahweel dependencies)
+        run: node .claude/skills/khaam-tahweel/scripts/install.mjs
+
+      - name: Render browser (HyperFrames Chromium)
+        run: npx --yes hyperframes@0.8.225 browser ensure
+
+      - name: Prepare plan file
+        id: prepare_plan
+        run: |
+          if [ -n "${{ inputs.plan_content }}" ]; then
+            echo "${{ inputs.plan_content }}" > plan.json
+            echo "plan_path=plan.json" >> $GITHUB_OUTPUT
+          else
+            PLAN_FILE="${{ inputs.plan_file }}"
+            if [ ! -f "$PLAN_FILE" ]; then
+              echo "Plan file not found: $PLAN_FILE"
+              exit 1
+            fi
+            cp "$PLAN_FILE" plan.json
+            echo "plan_path=plan.json" >> $GITHUB_OUTPUT
+          fi
+          echo "Using plan:"
+          cat plan.json | jq '.title, .stages[].say'
+
+      - name: Generate voiceover with Kokoro TTS
+        if: env.GENERATE_VOICE == 'true'
+        id: kokoro_voice
+        run: |
+          PLAN_PATH="${{ steps.prepare_plan.outputs.plan_path }}"
+          VOICE="${{ env.KOKORO_VOICE }}"
+          
+          # Extract all "say" texts from stages and concatenate
+          python3 << 'PYEOF'
+          import json
+          import subprocess
+          import os
+          from pathlib import Path
+          
+          plan_path = os.environ.get('PLAN_PATH', 'plan.json')
+          voice = os.environ.get('KOKORO_VOICE', 'af_heart')
+          
+          with open(plan_path, 'r') as f:
+              plan = json.load(f)
+          
+          # Collect all say texts from stages
+          say_texts = []
+          for stage in plan.get('stages', []):
+              say = stage.get('say', '').strip()
+              if say:
+                  say_texts.append(say)
+          
+          full_text = ' '.join(say_texts)
+          print(f"Total text length: {len(full_text)} chars")
+          print(f"Text: {full_text[:200]}...")
+          
+          # Create voice directory
+          work_dir = Path('.tahweel') / plan.get('title', 'film').replace(' ', '_').replace('?', '').replace('/', '_') / 'voice'
+          work_dir.mkdir(parents=True, exist_ok=True)
+          
+          # Generate audio with Kokoro
+          # We'll use a Python script to generate the audio and word timings
+          script = f'''
+import json
+import numpy as np
+import soundfile as sf
+from kokoro_onnx import Kokoro
+
+kokoro = Kokoro("~/.kokoro-models/kokoro-v1.0.onnx", "~/.kokoro-models/voices-v1.0.bin")
+
+text = """{full_text.replace('"', '\\\\"')}"""
+voice_name = "{voice}"
+
+# Generate audio
+samples, sample_rate = kokoro.create(text, voice=voice_name, speed=1.0, lang="en-us")
+
+# Save audio
+output_wav = work_dir / "voice.wav"
+sf.write(output_wav, samples, sample_rate)
+print(f"Saved audio to {{output_wav}}, duration: {{len(samples)/sample_rate:.2f}}s")
+
+# For word timings, we need to approximate since Kokoro doesn't provide per-word timestamps
+# We'll use a simple estimation based on average speaking rate
+words = text.split()
+total_duration = len(samples) / sample_rate
+avg_word_duration = total_duration / len(words) if words else 0.5
+
+word_timings = []
+current_time = 0.0
+for word in words:
+    word_duration = avg_word_duration
+    word_timings.append({{
+        "w": word.strip('.,!?;:'),
+        "raw": word,
+        "t0": round(current_time, 3),
+        "t1": round(current_time + word_duration, 3)
+    }})
+    current_time += word_duration
+
+# Save words.json in the format expected by build.mjs
+words_json = {{
+    "source": "voice.wav",
+    "words": word_timings
+}}
+with open(work_dir / "words.json", "w") as f:
+    json.dump(words_json, f, indent=1)
+
+print(f"Saved words.json with {{len(word_timings)}} words")
+'''
+          # Write and execute the script
+          script_path = Path('generate_voice.py')
+          script_path.write_text(script)
+          result = subprocess.run(['~/.kokoro-env/bin/python', str(script_path)], 
+                                capture_output=True, text=True, shell=True)
+          print(result.stdout)
+          if result.stderr:
+              print(f"STDERR: {result.stderr}")
+          if result.returncode != 0:
+              print(f"Failed with return code {result.returncode}")
+              exit(1)
+          
+          # Output the work directory for next steps
+          work_dir_str = str(work_dir)
+          print(f"WORK_DIR={work_dir_str}")
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f'work_dir={work_dir_str}\n')
+          f.write(f'voice_duration={total_duration}\n')
+PYEOF
+
+      - name: Run build (time - get length)
+        run: node "$BUILD" time "${{ steps.prepare_plan.outputs.plan_path }}"
+
+      - name: Run build (board - stills per stage)
+        run: node "$BUILD" board "${{ steps.prepare_plan.outputs.plan_path }}"
+
+      - name: Run build (film WITH voiceover)
+        if: env.GENERATE_VOICE == 'true'
+        run: node "$BUILD" film "${{ steps.prepare_plan.outputs.plan_path }}"
+
+      - name: Run build (film WITHOUT voiceover - silent)
+        if: env.GENERATE_VOICE != 'true'
+        run: node "$BUILD" film "${{ steps.prepare_plan.outputs.plan_path }}" --no-voice
+
+      - name: Run build (cover)
+        run: node "$BUILD" cover "${{ steps.prepare_plan.outputs.plan_path }}"
+
+      - name: Report results
+        if: always()
+        run: |
+          ls -la جاهز/*/ 2>/dev/null || true
+          cat جاهز/*/فحص/تقرير.json 2>/dev/null || true
+
+      - name: Upload film artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: film-english-kokoro
+          path: |
+            جاهز/**
+            مشاريع/*/اللوحة.jpg
+          if-no-files-found: warn
+
+      - name: Upload voice files
+        if: always() && env.GENERATE_VOICE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kokoro-voice-files
+          path: .tahweel/**/voice/**
+          if-no-files-found: warn
